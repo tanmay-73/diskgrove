@@ -8,16 +8,16 @@ Discuss larger features in an issue before starting a PR.
 
 ## Source layout
 
-| Location            | Responsibility                                                                    |
-| ------------------- | --------------------------------------------------------------------------------- |
-| `src/main/`         | Scanning, app sizes, file actions, IPC validation, previews, settings and reports |
-| `src/preload/`      | Typed API exposed to the sandboxed renderer                                       |
-| `src/shared/`       | Data types, formatting, themes, treemap and sunburst layouts, CSV and ZIP readers |
-| `src/renderer/src/` | React views, scan state and the PDF, Office and media previews                    |
-| `resources/`        | App icon, Windows uninstall hooks and the macOS/Linux uninstall script            |
-| `scripts/`          | Icon generation and the bundled third-party license list                          |
-| `tests/`            | Filesystem fixtures, boundary regression and uninstall script tests               |
-| `benchmarks/`       | Scanner and disk benchmarks, run with `npm run benchmark`                         |
+| Location            | Responsibility                                                                                    |
+| ------------------- | ------------------------------------------------------------------------------------------------- |
+| `src/main/`         | Scanning, app sizes, file actions, IPC validation, previews, settings, reports and scan snapshots |
+| `src/preload/`      | Typed API exposed to the sandboxed renderer                                                       |
+| `src/shared/`       | Data types, formatting, themes, treemap and sunburst layouts, CSV and ZIP readers                 |
+| `src/renderer/src/` | React views, scan state and the PDF, Office and media previews                                    |
+| `resources/`        | App icon, Windows uninstall hooks and the macOS/Linux uninstall script                            |
+| `scripts/`          | Icon generation and the bundled third-party license list                                          |
+| `tests/`            | Filesystem fixtures, boundary regression and uninstall script tests                               |
+| `benchmarks/`       | Scanner and disk benchmarks, run with `npm run benchmark`                                         |
 
 Filesystem access belongs in the main process. Validate renderer arguments there
 and keep file-action confirmation and identity checks at that boundary.

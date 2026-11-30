@@ -28,6 +28,9 @@ or deleted without your confirmation.
   document properties. Previews are read-only and never run file content.
 - See how much space each installed app takes, with its icon, version, publisher
   and install date. Filter the list, sort it, reveal an app's folder or scan it.
+- See what changed since an earlier scan of the same folder: which folders grew,
+  shrank, appeared or disappeared, and by how much. **Changes** on a recent scan
+  scans it again and opens this view. See [Scan history](#scan-history).
 - Export CSV, JSON or a standalone HTML report.
 - Reveal items in the file manager, open them, or move them to Trash / Recycle Bin.
   Permanent deletion is also available. Opening and deletion require a native
@@ -115,7 +118,8 @@ The macOS and Linux builds also bundle `resources/uninstall.sh`; see
 ## Uninstalling
 
 Every uninstaller asks whether to remove your settings and recent scans too.
-They live in `settings.json` in the data folder; the caches beside it always go.
+They live in `settings.json` and the `snapshots` folder in the data folder; the
+caches beside them always go.
 
 On Windows, uninstall from **Settings > Apps** or run `Uninstall DiskGrove.exe`
 in the install folder. This removes the program files, shortcuts, registry
@@ -187,10 +191,28 @@ estimates with 4 KiB blocks. Duplicate savings are estimates: hard links,
 compression and reflinks can make the actual recoverable space smaller. Scans
 keep metadata in memory: about 250 MB of RAM per million files and folders.
 
-The app has no telemetry or cloud service. Recent scan paths are saved locally
-in Electron's user-data directory and stay there after uninstalling unless you
-choose to remove them. Reports contain filenames and full paths; review them
-before sharing.
+The app has no telemetry or cloud service. Recent scan paths and scan snapshots
+are saved locally in Electron's user-data directory and stay there after
+uninstalling unless you choose to remove them. Reports contain filenames and full
+paths; review them before sharing.
+
+## Scan history
+
+After every complete scan, DiskGrove saves a snapshot of it in the `snapshots`
+folder of the data folder: each folder's path, size and file count, but no file
+names. It keeps the last five snapshots of each folder on the recent scans list
+and removes the snapshots of a folder once it drops off that list. A stopped scan
+is not saved. Snapshots are gzip-compressed JSON.
+
+**Changes** compares the current scan with the previous snapshot of the same
+folder, or with an older one picked from the list. It covers the folder selected
+in the tree: either the folders directly inside it or every changed folder below
+it, the largest changes first, along with the net change of files directly
+inside the selected folder. A new or removed folder is listed where it starts,
+not again for each folder inside it, and existing folders whose size did not
+change are left out. Double-click a folder to compare inside it. When the
+snapshot was taken with other scan options or excluded items, the view says so,
+since those change what is counted.
 
 ## Installed apps
 

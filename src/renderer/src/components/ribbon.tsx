@@ -20,7 +20,8 @@ import {
   Clock,
   FileType2,
   Files,
-  FolderX
+  FolderX,
+  GitCompareArrows
 } from 'lucide-react'
 import type { RightTab, ThemeMode } from '@shared/types'
 import { THEME_OPTIONS } from '@shared/themes'
@@ -55,7 +56,8 @@ const TABS: Array<{ id: RightTab; label: string; icon: typeof Table2 }> = [
   { id: 'topfiles', label: 'Top files', icon: Files },
   { id: 'age', label: 'File age', icon: Clock },
   { id: 'duplicates', label: 'Duplicates', icon: Copy },
-  { id: 'empty', label: 'Empty & broken', icon: FolderX }
+  { id: 'empty', label: 'Empty & broken', icon: FolderX },
+  { id: 'compare', label: 'Changes', icon: GitCompareArrows }
 ]
 
 function Tip({ label, children }: { label: string; children: ReactNode }) {

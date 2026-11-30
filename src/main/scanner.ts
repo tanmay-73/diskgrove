@@ -44,6 +44,9 @@ import type {
   UnreadableList
 } from '@shared/types'
 
+/** One folder of a snapshot: the row of its parent folder (-1 for the root), name, size and file count. */
+export type FolderRow = [parent: number, name: string, size: number, files: number]
+
 /** A folder waiting to be listed. */
 interface PendingDir {
   id: number
@@ -978,6 +981,22 @@ export class Scanner {
     if (stopped()) this.onDupProgress?.({ phase: 'cancelled', hashed, total })
     else this.onDupProgress?.({ phase: 'done', hashed: total, total })
     return groups
+  }
+
+  /**
+   * Every folder as `[parent row, name, size, file count]`, the root first with parent -1. A folder's
+   * row comes after its parent's, so the rows rebuild the tree in one pass.
+   */
+  *folderRows(): Generator<FolderRow> {
+    const tree = this.tree
+    const rows = new Map<number, number>()
+    for (let id = 0; id < tree.count; id++) {
+      if (tree.isRemoved(id) || !tree.isDir(id)) continue
+      const parent = tree.parent[id]
+      const name = parent === NONE ? tree.rootPath : tree.names[id]
+      yield [parent === NONE ? -1 : rows.get(parent)!, name, tree.size[id], tree.fileCount[id]]
+      rows.set(id, rows.size)
+    }
   }
 
   flatten(): NodeSummary[] {

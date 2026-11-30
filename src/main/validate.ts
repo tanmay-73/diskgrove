@@ -1,4 +1,4 @@
-import type { DeleteMode, FileGroup, SortDir, SortKey, SortSpec } from '@shared/types'
+import type { CompareFilter, CompareMode, DeleteMode, FileGroup, SortDir, SortKey, SortSpec } from '@shared/types'
 import path from 'node:path'
 
 export type ReportFormat = 'csv' | 'json' | 'html'
@@ -123,4 +123,17 @@ export function asAppId(value: unknown): string {
 export function asFormat(value: unknown): ReportFormat {
   if (typeof value !== 'string' || !FORMATS.has(value)) throw new IpcArgumentError('unsupported report format')
   return value as ReportFormat
+}
+
+export function asCompareMode(value: unknown): CompareMode {
+  if (value !== 'children' && value !== 'all') throw new IpcArgumentError('unsupported compare mode')
+  return value
+}
+
+const COMPARE_FILTERS: ReadonlySet<string> = new Set<CompareFilter>(['all', 'grew', 'shrank', 'added', 'removed'])
+
+export function asCompareFilter(value: unknown): CompareFilter {
+  if (value === undefined || value === null) return 'all'
+  if (typeof value !== 'string' || !COMPARE_FILTERS.has(value)) throw new IpcArgumentError('unsupported compare filter')
+  return value as CompareFilter
 }

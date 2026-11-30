@@ -4,7 +4,7 @@ import path from 'node:path'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import type { IpcMainInvokeEvent } from 'electron'
 import { MEDIA_SCHEME } from '../src/shared/preview'
-import type { FileChunk } from '../src/shared/types'
+import type { FileChunk, ScanComparison, SnapshotInfo } from '../src/shared/types'
 
 const harness = vi.hoisted(() => ({
   handlers: new Map<string, (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown>(),
@@ -270,4 +270,56 @@ it('locks the scan while a native dialog is pending, then rechecks the file', as
   respond({ response: 1 })
   expect(await deletion).toMatchObject({ deleted: [], failed: [{ path: target }] })
   expect(await fs.readFile(target, 'utf8')).toBe('replacement')
+})
+
+it('saves a snapshot of each complete scan and compares the loaded scan with an earlier one', async () => {
+  const folder = path.join(root, 'compare-dir')
+  await fs.mkdir(folder)
+  await fs.writeFile(path.join(folder, 'new.txt'), 'twelve bytes')
+  try {
+    const earlier = (await invoke('snapshots:list', root)) as SnapshotInfo[]
+    await invoke('scan:start', root, {})
+    const listed = (await invoke('snapshots:list', root)) as SnapshotInfo[]
+    // The scan just finished is the one being compared, so it is not offered as a baseline.
+    // Five are kept in all, the current one among them.
+    expect(listed).toHaveLength(Math.min(earlier.length + 1, 4))
+    expect(((await invoke('snapshots:list', null)) as SnapshotInfo[]).length).toBe(listed.length + 1)
+
+    const result = (await invoke('snapshots:compare', listed[0].id, null, 'children', 10)) as ScanComparison
+    expect(result.root).toBe(root)
+    expect(result.mode).toBe('children')
+    expect(result.filter).toBe('all')
+    expect(result.changes).toEqual([
+      expect.objectContaining({
+        path: folder,
+        parentPath: root,
+        kind: 'added',
+        sizeBefore: 0,
+        sizeAfter: 12,
+        filesAfter: 1
+      })
+    ])
+    const filtered = (await invoke(
+      'snapshots:compare',
+      listed[0].id,
+      null,
+      'children',
+      10,
+      'removed'
+    )) as ScanComparison
+    expect(filtered.filter).toBe('removed')
+    expect(filtered.changes).toEqual([])
+    expect(filtered.counts.added).toBe(1)
+    await expect(
+      Promise.resolve().then(() => invoke('snapshots:compare', listed[0].id, null, 'children', 10, 'invalid'))
+    ).rejects.toThrow('compare filter')
+    await expect(
+      Promise.resolve().then(() => invoke('snapshots:compare', listed[0].id, null, 'tree', 10))
+    ).rejects.toThrow('compare mode')
+    await expect(
+      Promise.resolve().then(() => invoke('snapshots:compare', '../settings.json', null, 'all', 10))
+    ).rejects.toThrow('snapshot id')
+  } finally {
+    await fs.rm(folder, { recursive: true, force: true })
+  }
 })

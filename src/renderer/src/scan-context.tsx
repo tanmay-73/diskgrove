@@ -15,6 +15,8 @@ import type {
   AppSettings,
   BrokenLinkResult,
   ChildrenResult,
+  CompareFilter,
+  CompareMode,
   DeleteMode,
   DeleteResult,
   DriveInfo,
@@ -23,10 +25,12 @@ import type {
   ExtensionStat,
   NodeSummary,
   RightTab,
+  ScanComparison,
   ScanComplete,
   ScanProgress,
   SearchResult,
   SearchScope,
+  SnapshotInfo,
   SortSpec,
   TreemapNode
 } from '@shared/types'
@@ -40,6 +44,7 @@ const DEFAULT_SORT: SortSpec = { key: 'size', dir: 'desc' }
 // The IPC handler caps a search at 2000 hits; the results list is virtualized.
 const SEARCH_LIMIT = 2000
 const CLEANUP_LIMIT = 2000
+const COMPARE_LIMIT = 2000
 const SEARCH_DEBOUNCE_MS = 200
 const LIVE_REFRESH_MS = 2000
 
@@ -100,6 +105,17 @@ interface ScanContextValue {
   emptyFolders: SearchResult | null
   /** Broken links below the selected folder, while the Empty & broken view is open. */
   brokenLinks: BrokenLinkResult | null
+  /** Earlier snapshots of the scanned folder, newest first, once the scan has finished. */
+  snapshots: SnapshotInfo[]
+  /** True while the snapshot list for the finished scan is being loaded. */
+  snapshotsLoading: boolean
+  /** The snapshot the Changes view compares with: the newest earlier one unless another is picked. */
+  compareBaseline: string | null
+  compareMode: CompareMode
+  compareFilter: CompareFilter
+  /** How the selected folder changed since the baseline, while the Changes view is open. */
+  comparison: ScanComparison | null
+  compareError: string | null
   pendingDelete: NodeSummary[] | null
   previewItem: NodeSummary | null
   toast: string | null
@@ -116,11 +132,15 @@ interface ScanContextValue {
   clearFocusRequest: () => void
   setTreemapDepth: (n: number) => void
   setTreemapMin: (n: number) => void
+  setCompareBaseline: (id: string) => void
+  setCompareMode: (mode: CompareMode) => void
+  setCompareFilter: (filter: CompareFilter) => void
   setPendingDelete: (items: NodeSummary[] | null) => void
   setPreviewItem: (item: NodeSummary | null) => void
   applySettings: (partial: Partial<AppSettings>) => Promise<void>
   refreshDrives: () => Promise<void>
-  startScan: (path: string) => Promise<void>
+  /** Scans `path` and shows `tab` (Details by default) once it starts. */
+  startScan: (path: string, tab?: RightTab) => Promise<void>
   cancelScan: () => Promise<void>
   goHome: () => void
   showApps: () => void
@@ -178,6 +198,14 @@ export function ScanProvider({ children }: { children: ReactNode }) {
   const [dupLoading, setDupLoading] = useState(false)
   const [emptyFolders, setEmptyFolders] = useState<SearchResult | null>(null)
   const [brokenLinks, setBrokenLinks] = useState<BrokenLinkResult | null>(null)
+  const [snapshots, setSnapshots] = useState<SnapshotInfo[]>([])
+  const [snapshotsLoading, setSnapshotsLoading] = useState(false)
+  const [scanSettled, setScanSettled] = useState(true)
+  const [pickedBaseline, setPickedBaseline] = useState<string | null>(null)
+  const [compareMode, setCompareMode] = useState<CompareMode>('children')
+  const [compareFilter, setCompareFilter] = useState<CompareFilter>('all')
+  const [comparison, setComparison] = useState<ScanComparison | null>(null)
+  const [compareError, setCompareError] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<NodeSummary[] | null>(null)
   const [previewItem, setPreviewItem] = useState<NodeSummary | null>(null)
   const [toast, setToast] = useState<string | null>(null)
@@ -289,6 +317,54 @@ export function ScanProvider({ children }: { children: ReactNode }) {
     return () => window.clearInterval(id)
   }, [view, rootPath, scanning, refreshVisible])
 
+  // Snapshots are listed once the scan operation finishes saving and pruning its own snapshot.
+  useEffect(() => {
+    if (view !== 'scan' || !rootPath || scanning || !scanSettled) return
+    let live = true
+    setSnapshotsLoading(true)
+    window.diskgrove.listSnapshots(rootPath).then(
+      (list) => {
+        if (!live) return
+        setSnapshots(list)
+        setSnapshotsLoading(false)
+      },
+      () => {
+        if (!live) return
+        setSnapshots([])
+        setSnapshotsLoading(false)
+      }
+    )
+    return () => {
+      live = false
+    }
+  }, [view, rootPath, scanning, scanSettled])
+
+  const compareBaseline =
+    pickedBaseline && snapshots.some((s) => s.id === pickedBaseline) ? pickedBaseline : (snapshots[0]?.id ?? null)
+
+  // The comparison has its own effect: it waits for the scan to finish and for the snapshot list.
+  const [compareNonce, setCompareNonce] = useState(0)
+  useEffect(() => {
+    if (tab !== 'compare' || view !== 'scan' || scanning || !scanSettled || !selectedPath || !compareBaseline) return
+    let live = true
+    setCompareError(null)
+    window.diskgrove.compareScan(compareBaseline, selectedPath, compareMode, COMPARE_LIMIT, compareFilter).then(
+      (result) => {
+        if (!live) return
+        setComparison(result)
+        setCompareError(null)
+      },
+      (err) => {
+        if (!live) return
+        setComparison(null)
+        setCompareError(err instanceof Error ? err.message : 'Could not compare the scans')
+      }
+    )
+    return () => {
+      live = false
+    }
+  }, [tab, view, scanning, scanSettled, selectedPath, compareBaseline, compareMode, compareFilter, compareNonce])
+
   const loadSideData = useCallback(
     async (live = false) => {
       if (!selectedPath || view !== 'scan') return
@@ -345,7 +421,7 @@ export function ScanProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const startScan = useCallback(
-    async (requested: string) => {
+    async (requested: string, nextTab: RightTab = 'details') => {
       if (scanInFlight.current || scanning || dupLoading) {
         showToast('Wait for the current scan or duplicate search to finish')
         return
@@ -371,11 +447,18 @@ export function ScanProvider({ children }: { children: ReactNode }) {
       setDuplicates([])
       setEmptyFolders(null)
       setBrokenLinks(null)
+      setSnapshots([])
+      setSnapshotsLoading(true)
+      setScanSettled(false)
+      setPickedBaseline(null)
+      setCompareFilter('all')
+      setComparison(null)
+      setCompareError(null)
       searchEpoch.current++
       setSearchResult(null)
       setSearching(false)
       setFocusRequest(null)
-      setTab('details')
+      setTab(nextTab)
       setScanning(true)
       setProgress({
         running: true,
@@ -394,6 +477,7 @@ export function ScanProvider({ children }: { children: ReactNode }) {
           skipHidden: settings.skipHidden,
           exclude: settings.exclude
         })
+        setScanSettled(true)
         const s = await window.diskgrove.getSettings()
         setSettings(s)
         await refreshVisible()
@@ -401,6 +485,7 @@ export function ScanProvider({ children }: { children: ReactNode }) {
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Scan failed')
         setScanning(false)
+        setScanSettled(true)
       } finally {
         scanInFlight.current = false
       }
@@ -431,6 +516,13 @@ export function ScanProvider({ children }: { children: ReactNode }) {
     setPreviewItem(null)
     setProgress(null)
     setComplete(null)
+    setSnapshots([])
+    setSnapshotsLoading(false)
+    setScanSettled(true)
+    setPickedBaseline(null)
+    setCompareFilter('all')
+    setComparison(null)
+    setCompareError(null)
     searchEpoch.current++
     setSearchResult(null)
     setSearching(false)
@@ -451,12 +543,21 @@ export function ScanProvider({ children }: { children: ReactNode }) {
     [rootPath]
   )
 
-  const selectPath = useCallback((path: string) => {
-    setSelectedPath(path)
-    setPreviewItem(null)
-    setFocusRequest(null)
-    setExpanded((prev) => ({ ...prev, [path]: true }))
-  }, [])
+  const selectPath = useCallback(
+    (path: string) => {
+      setSelectedPath(path)
+      setPreviewItem(null)
+      setFocusRequest(null)
+      setExpanded((prev) => {
+        const next = { ...prev, [path]: true }
+        if (rootPath && isWithin(rootPath, path)) {
+          for (const crumb of pathCrumbs(rootPath, path)) next[crumb.path] = true
+        }
+        return next
+      })
+    },
+    [rootPath]
+  )
 
   const toggleExpanded = useCallback((path: string) => {
     setExpanded((prev) => ({ ...prev, [path]: !prev[path] }))
@@ -635,6 +736,7 @@ export function ScanProvider({ children }: { children: ReactNode }) {
       const gone = new Set(result.deleted)
       if (gone.size) {
         setDuplicates([])
+        setCompareNonce((n) => n + 1)
         setSearchNonce((n) => n + 1)
         setPreviewItem((current) => (current && gone.has(current.path) ? null : current))
       }
@@ -716,6 +818,13 @@ export function ScanProvider({ children }: { children: ReactNode }) {
       dupLoading,
       emptyFolders,
       brokenLinks,
+      snapshots,
+      snapshotsLoading,
+      compareBaseline,
+      compareMode,
+      compareFilter,
+      comparison,
+      compareError,
       pendingDelete,
       previewItem,
       toast,
@@ -731,6 +840,9 @@ export function ScanProvider({ children }: { children: ReactNode }) {
       clearFocusRequest,
       setTreemapDepth,
       setTreemapMin,
+      setCompareBaseline: setPickedBaseline,
+      setCompareMode,
+      setCompareFilter,
       setPendingDelete,
       setPreviewItem,
       applySettings,
@@ -781,6 +893,13 @@ export function ScanProvider({ children }: { children: ReactNode }) {
       dupLoading,
       emptyFolders,
       brokenLinks,
+      snapshots,
+      snapshotsLoading,
+      compareBaseline,
+      compareMode,
+      compareFilter,
+      comparison,
+      compareError,
       pendingDelete,
       previewItem,
       toast,
