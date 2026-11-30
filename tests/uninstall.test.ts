@@ -157,6 +157,25 @@ describe.skipIf(process.platform === 'win32')('uninstall.sh', () => {
     expect(await fs.readFile(settings, 'utf8')).toBe('{"theme":"dark"}')
   })
 
+  it('keeps the scan snapshots with the settings, and removes both when asked', async () => {
+    const config = path.join(home, '.config/diskgrove')
+    await put(path.join(config, 'settings.json'), '{}')
+    const snapshot = await put(path.join(config, 'snapshots/0123456789abcdef/1.json.gz'))
+    await put(path.join(config, 'Cache/index'))
+
+    const kept = run('Linux', ['-y'])
+
+    expect(kept.status).toBe(0)
+    expect(kept.stdout).toContain('(except settings.json and snapshots)')
+    expect((await fs.readdir(config)).sort()).toEqual(['settings.json', 'snapshots'])
+    expect(existsSync(snapshot)).toBe(true)
+
+    const removed = run('Linux', ['-y', '--delete-app-data'])
+
+    expect(removed.status).toBe(0)
+    expect(existsSync(config)).toBe(false)
+  })
+
   it('keeps the macOS settings but not the other files in the Library', async () => {
     const library = path.join(home, 'Library')
     const settings = await put(path.join(library, 'Application Support/diskgrove/settings.json'), '{}')

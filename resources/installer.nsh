@@ -14,7 +14,8 @@
     RMDir /r "$LOCALAPPDATA\${APP_PACKAGE_NAME}-updater"
 
     # Electron names its data folder after the package name. It holds
-    # settings.json next to caches that are never worth keeping.
+    # settings.json and the snapshots of past scans next to caches that are
+    # never worth keeping.
     StrCpy $R3 "$APPDATA\${APP_PACKAGE_NAME}"
     # $R4 is "1" when the settings stay
     StrCpy $R4 "1"
@@ -24,6 +25,7 @@
     ${ifNot} ${Errors}
       StrCpy $R4 "0"
     ${elseIf} ${FileExists} "$R3\settings.json"
+    ${orIf} ${FileExists} "$R3\snapshots\*.*"
       # a silent uninstall keeps the settings unless --delete-app-data is passed
       ${if} ${Cmd} `MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Do you also want to remove your ${PRODUCT_NAME} settings and recent scans?$\r$\n$\r$\nChoose No to keep them for a later install." /SD IDNO IDYES`
         StrCpy $R4 "0"
@@ -38,6 +40,7 @@
         ${if} $R6 != "."
         ${andIf} $R6 != ".."
         ${andIf} $R6 != "settings.json"
+        ${andIf} $R6 != "snapshots"
           ${if} ${FileExists} "$R3\$R6\*.*"
             RMDir /r "$R3\$R6"
           ${else}

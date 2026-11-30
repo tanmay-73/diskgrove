@@ -17,7 +17,19 @@ import { itemTimes, mediaResponse, readChunk } from './preview'
 import { fs } from './real-fs'
 import { loadSettings, saveSettings } from './settings'
 import {
+  asSnapshotId,
+  listSnapshots,
+  nextSnapshotStamp,
+  pruneSnapshots,
+  sameRoot,
+  saveSnapshot,
+  ScanComparer,
+  snapshotId
+} from './snapshots'
+import {
   asAppId,
+  asCompareFilter,
+  asCompareMode,
   asDeleteMode,
   asFileGroup,
   asFormat,
@@ -34,6 +46,9 @@ import {
 const scanner = new Scanner()
 const apps = new AppCatalog()
 const operations = new OperationGate()
+const comparer = new ScanComparer(scanner)
+/** The snapshot saved for the scan that is loaded now, left out when listing earlier ones. */
+let currentSnapshotId: string | null = null
 let mainWindow: BrowserWindow | null = null
 let lastComplete: Awaited<ReturnType<Scanner['finish']>> | null = null
 
@@ -204,6 +219,7 @@ async function createWindow(): Promise<void> {
     mainWindow = null
     scanner.cancel()
     apps.cancel()
+    comparer.invalidate(true)
   })
 
   mainWindow.webContents.on('preload-error', (_event, preload, error) => {
@@ -292,22 +308,38 @@ function registerIpc(): void {
       const root = asPath(target)
       const opts = asScanOptions(options)
       lastComplete = null
+      currentSnapshotId = null
+      comparer.invalidate(true)
+      comparer.scanOptions = opts
       await scanner.start(root, opts)
       const space = await spaceAt(root)
       lastComplete = scanner.finish(space)
-      // A stopped scan's totals are partial; keep them out of the recent list.
+      comparer.invalidate()
+      // A stopped scan's totals are partial; keep them out of the recent list and the snapshots.
       if (lastComplete.cancelled) return
+      const scannedAt = await nextSnapshotStamp(lastComplete.rootPath)
+      // Set the current snapshot ID before writing so a concurrent list never offers this scan as a baseline.
+      // The snapshot is written inside the scan operation, so no deletion can change the tree meanwhile.
+      // A snapshot that cannot be saved leaves the scan itself intact; it just has nothing to compare with later.
+      currentSnapshotId = snapshotId(lastComplete.rootPath, scannedAt)
+      try {
+        await saveSnapshot(scanner, lastComplete, opts, scannedAt)
+      } catch {
+        currentSnapshotId = null
+      }
       const settings = await loadSettings()
       const recents = [
         {
           path: lastComplete.rootPath,
-          scannedAt: Date.now(),
+          scannedAt,
           size: lastComplete.bytes,
           files: lastComplete.files
         },
-        ...settings.recents.filter((r) => r.path !== lastComplete!.rootPath)
+        ...settings.recents.filter((r) => !sameRoot(r.path, lastComplete!.rootPath))
       ].slice(0, 12)
       await saveSettings({ recents })
+      // Snapshots are kept only for folders still on the recent list. Ones left behind go after the next scan.
+      await pruneSnapshots(recents.map((r) => r.path)).catch(() => undefined)
     })
   )
 
@@ -388,7 +420,9 @@ function registerIpc(): void {
       if (!owner || !(await confirmFileAction(owner, paths, deleteMode))) {
         return { mode: deleteMode, deleted: [], failed: [] }
       }
+      comparer.invalidate()
       const result = await scanner.deleteMany(paths, deleteMode)
+      comparer.invalidate()
       if (lastComplete)
         lastComplete = scanner.finish({
           total: lastComplete.totalSpace,
@@ -411,6 +445,22 @@ function registerIpc(): void {
       ])
       return exportReport(fromEvent(event), scanner, lastComplete, extensions, topFiles, age, fmt)
     })
+  )
+
+  // For one folder, the snapshots to compare the loaded scan with; for all, every one saved.
+  handle('snapshots:list', async (_e, target) => {
+    const root = asOptionalPath(target)
+    const snapshots = await listSnapshots(root)
+    return root === null ? snapshots : snapshots.filter((s) => s.id !== currentSnapshotId)
+  })
+  handle('snapshots:compare', (_e, id, target, mode, limit, filter) =>
+    comparer.compare(
+      asSnapshotId(id),
+      asOptionalPath(target),
+      asCompareMode(mode),
+      asInt(limit, 1, 5000, 2000),
+      asCompareFilter(filter)
+    )
   )
 
   // Listing and measuring only read; apps are revealed by ID, so only folders the list found can be shown.

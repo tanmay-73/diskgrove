@@ -17,6 +17,7 @@ export type RightTab =
   | 'age'
   | 'duplicates'
   | 'empty'
+  | 'compare'
   | 'search'
 
 export type SortKey = 'name' | 'size' | 'allocated' | 'files' | 'folders' | 'mtime' | 'percent'
@@ -193,6 +194,67 @@ export interface RecentScan {
   files: number
 }
 
+/** A saved record of one finished scan: every folder's size and file count. */
+export interface SnapshotInfo {
+  /** `<root key>/<scannedAt>`, as `listSnapshots` reports it. */
+  id: string
+  rootPath: string
+  scannedAt: number
+  bytes: number
+  files: number
+  folders: number
+  /** The scan options it was taken with; a different exclusion list changes what is counted. */
+  options: { followLinks: boolean; skipHidden: boolean; exclude: string[] }
+}
+
+/** How a folder differs between an earlier snapshot and the current scan. */
+export type ChangeKind = 'grew' | 'shrank' | 'added' | 'removed'
+
+/** Filter for which change kinds to return from a scan comparison. */
+export type CompareFilter = 'all' | ChangeKind
+
+export interface FolderChange {
+  path: string
+  /** The folder holding this folder. */
+  parentPath: string
+  name: string
+  kind: ChangeKind
+  /** Size and file count in the snapshot, 0 for a new folder. */
+  sizeBefore: number
+  filesBefore: number
+  /** Size and file count now, 0 for a removed folder. */
+  sizeAfter: number
+  filesAfter: number
+}
+
+/**
+ * - children: the folders directly inside the compared folder.
+ * - all: every changed folder below it; for new and removed folders only the outermost one.
+ */
+export type CompareMode = 'children' | 'all'
+
+export interface ScanComparison {
+  snapshot: SnapshotInfo
+  /** The folder compared, subfolders included. */
+  root: string
+  mode: CompareMode
+  filter: CompareFilter
+  /** The folder's size and file count in the snapshot, null when it did not exist then. */
+  before: { size: number; files: number } | null
+  after: { size: number; files: number }
+  /** Files directly inside `root` (excluding subfolders), in the snapshot and now. */
+  directFiles: {
+    before: { size: number; files: number } | null
+    after: { size: number; files: number }
+  }
+  /** The largest changes first, at most the requested number. */
+  changes: FolderChange[]
+  /** Changes of each kind, including those beyond the limit. */
+  counts: Record<ChangeKind, number>
+  /** The snapshot was taken with other scan options or excluded items than the current scan. */
+  optionsChanged: boolean
+}
+
 export interface AppSettings {
   theme: ThemeMode
   followLinks: boolean
@@ -339,6 +401,16 @@ export interface DiskGroveAPI {
   getItemTimes(path: string): Promise<ItemTimes>
   deleteItems(paths: string[], mode: DeleteMode): Promise<DeleteResult>
   exportReport(format: 'csv' | 'json' | 'html'): Promise<string | null>
+  /** Saved snapshots of `path`, newest first, leaving out the current scan's own; every one saved when null. */
+  listSnapshots(path: string | null): Promise<SnapshotInfo[]>
+  /** How the folders below `path` (the scan root when null) changed since the snapshot `id`. */
+  compareScan(
+    id: string,
+    path: string | null,
+    mode: CompareMode,
+    limit: number,
+    filter?: CompareFilter
+  ): Promise<ScanComparison>
   /** Installed apps and their sizes: the last list unless `refresh`, joining a listing already running. */
   listApps(refresh: boolean): Promise<AppsResult>
   cancelApps(): Promise<void>

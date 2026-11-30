@@ -42,6 +42,9 @@ const api: DiskGroveAPI = {
   getItemTimes: (path) => ipcRenderer.invoke('item:times', path),
   deleteItems: (paths: string[], mode: DeleteMode) => ipcRenderer.invoke('items:delete', paths, mode),
   exportReport: (format) => ipcRenderer.invoke('export:report', format),
+  listSnapshots: (path) => ipcRenderer.invoke('snapshots:list', path),
+  compareScan: (id, path, mode, limit, filter) =>
+    ipcRenderer.invoke('snapshots:compare', id, path, mode, limit, filter),
   listApps: (refresh) => ipcRenderer.invoke('apps:list', refresh),
   cancelApps: () => ipcRenderer.invoke('apps:cancel'),
   revealApp: (id) => ipcRenderer.invoke('apps:reveal', id),

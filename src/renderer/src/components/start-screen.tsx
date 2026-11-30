@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { AppWindow, FolderOpen, HardDrive, Network, RefreshCw, Usb } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { AppWindow, FolderOpen, GitCompareArrows, HardDrive, Network, RefreshCw, Usb } from 'lucide-react'
 import { formatBytes, formatDate, formatNumber, formatPercent } from '@shared/format'
 import type { DriveInfo, DriveKind } from '@shared/types'
 import { Button } from '@/components/ui/button'
@@ -40,8 +40,27 @@ function DriveRing({ used, total }: { used: number; total: number }) {
 }
 
 export function StartScreen() {
-  const { drives, settings, startScan, refreshDrives, showApps } = useScan()
+  const { meta, drives, settings, startScan, refreshDrives, showApps } = useScan()
   const [refreshing, setRefreshing] = useState(false)
+  // Recent folders with a saved snapshot, which a new scan can be compared with.
+  const [withSnapshots, setWithSnapshots] = useState<ReadonlySet<string>>(new Set())
+  const foldPath = (p: string) => (meta?.platform === 'win32' ? p.toLowerCase() : p)
+
+  useEffect(() => {
+    let live = true
+    window.diskgrove.listSnapshots(null).then(
+      (list) => {
+        if (live) {
+          const isWin = meta?.platform === 'win32'
+          setWithSnapshots(new Set(list.map((s) => (isWin ? s.rootPath.toLowerCase() : s.rootPath))))
+        }
+      },
+      () => undefined
+    )
+    return () => {
+      live = false
+    }
+  }, [settings.recents, meta?.platform])
 
   return (
     <ScrollArea className="min-h-0 flex-1">
@@ -103,17 +122,32 @@ export function StartScreen() {
             <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-muted-foreground">Recent scans</h2>
             <div className="divide-y overflow-hidden rounded-xl border bg-card">
               {settings.recents.map((r, i) => (
-                <button
+                <div
                   key={r.path}
-                  className="flex w-full items-center justify-between gap-4 px-4 py-2.5 text-left transition-colors duration-150 hover:bg-accent/60"
+                  className="flex items-center transition-colors duration-150 hover:bg-accent/60"
                   style={{ animationDelay: `${180 + i * 50}ms` }}
-                  onClick={() => void startScan(r.path)}
                 >
-                  <span className="truncate font-medium">{r.path}</span>
-                  <span className="shrink-0 text-xs text-muted-foreground">
-                    {formatBytes(r.size)} · {formatNumber(r.files)} files · {formatDate(r.scannedAt)}
-                  </span>
-                </button>
+                  <button
+                    className="flex min-w-0 flex-1 items-center justify-between gap-4 py-2.5 pl-4 pr-2 text-left"
+                    onClick={() => void startScan(r.path)}
+                  >
+                    <span className="truncate font-medium">{r.path}</span>
+                    <span className="shrink-0 text-xs text-muted-foreground">
+                      {formatBytes(r.size)} · {formatNumber(r.files)} files · {formatDate(r.scannedAt)}
+                    </span>
+                  </button>
+                  {withSnapshots.has(foldPath(r.path)) ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="mr-2 shrink-0 text-xs"
+                      title="Scan again and show what changed since the last scan"
+                      onClick={() => void startScan(r.path, 'compare')}
+                    >
+                      <GitCompareArrows /> Changes
+                    </Button>
+                  ) : null}
+                </div>
               ))}
             </div>
           </div>

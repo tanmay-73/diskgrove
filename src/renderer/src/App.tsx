@@ -18,6 +18,7 @@ import { TopFilesView } from '@/components/views/top-files-view'
 import { AgeView } from '@/components/views/age-view'
 import { DuplicatesView } from '@/components/views/duplicates-view'
 import { EmptyFoldersView } from '@/components/views/empty-folders-view'
+import { CompareView } from '@/components/views/compare-view'
 import { SearchView } from '@/components/views/search-view'
 import { AppsView } from '@/components/views/apps-view'
 import { FileGlyph } from '@/components/file-icon'
@@ -67,6 +68,9 @@ function RightPane() {
       break
     case 'empty':
       pane = <EmptyFoldersView />
+      break
+    case 'compare':
+      pane = <CompareView />
       break
     case 'search':
       pane = <SearchView />

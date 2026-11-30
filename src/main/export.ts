@@ -3,6 +3,7 @@ import { createWriteStream, promises as fs } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { createGzip } from 'node:zlib'
 import { topK } from './top-k'
 import { formatBytes, formatDate, formatNumber, formatPercent } from '@shared/format'
 import type { AgeBucket, ExtensionStat, NodeSummary, ScanComplete } from '@shared/types'
@@ -154,7 +155,8 @@ export async function exportReport(
   return filePath
 }
 
-async function writeReport(target: string, parts: Iterable<string>): Promise<void> {
+/** Writes `parts` to a temporary file beside `target`, gzipped when asked, and renames it into place. */
+export async function writeReport(target: string, parts: Iterable<string>, gzip = false): Promise<void> {
   const temporary = `${target}.${randomUUID()}.tmp`
   function* chunks() {
     let buffer = ''
@@ -168,10 +170,10 @@ async function writeReport(target: string, parts: Iterable<string>): Promise<voi
     if (buffer) yield buffer
   }
   try {
-    await pipeline(
-      Readable.from(chunks(), { objectMode: false }),
-      createWriteStream(temporary, { flags: 'wx', mode: 0o600 })
-    )
+    const source = Readable.from(chunks(), { objectMode: false })
+    const sink = createWriteStream(temporary, { flags: 'wx', mode: 0o600 })
+    if (gzip) await pipeline(source, createGzip(), sink)
+    else await pipeline(source, sink)
     await fs.rename(temporary, target)
   } finally {
     await fs.rm(temporary, { force: true }).catch(() => undefined)

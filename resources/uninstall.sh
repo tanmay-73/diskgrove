@@ -175,10 +175,12 @@ ask() {
   esac
 }
 
-# The data directory holds settings.json next to caches that always go.
+# The data directory holds settings.json and the snapshots of past scans next to
+# caches that always go.
 settings=$data_dir/settings.json
+snapshots=$data_dir/snapshots
 keep_settings=0
-if [ -f "$settings" ] && [ "$delete_app_data" -ne 1 ]; then
+if { [ -f "$settings" ] || [ -d "$snapshots" ]; } && [ "$delete_app_data" -ne 1 ]; then
   keep_settings=1
   if [ "$assume_yes" -ne 1 ] && ask "Also remove your $APP_NAME settings and recent scans?"; then
     keep_settings=0
@@ -191,7 +193,7 @@ IFS='
 '
 for target in $targets; do
   if [ "$keep_settings" -eq 1 ] && [ "$target" = "$data_dir" ]; then
-    echo "  $target (except settings.json)"
+    echo "  $target (except settings.json and snapshots)"
   else
     echo "  $target"
   fi
@@ -222,14 +224,19 @@ if [ "$(uname -s)" = Darwin ]; then
   defaults delete "$APP_ID" >/dev/null 2>&1
 fi
 
-# Empties the data directory but leaves settings.json in it.
+# Empties the data directory but leaves settings.json and the snapshots in it.
 remove_caches() {
   set +f
   for entry in "$1"/* "$1"/.[!.]* "$1"/..?*; do
-    if [ "$entry" != "$settings" ]; then rm -rf -- "$entry" 2>/dev/null; fi
+    if [ "$entry" != "$settings" ] && [ "$entry" != "$snapshots" ]; then rm -rf -- "$entry" 2>/dev/null; fi
   done
   set -f
-  [ "$(ls -A -- "$1")" = settings.json ]
+  for entry in $(ls -A -- "$1"); do
+    case $entry in
+      settings.json | snapshots) ;;
+      *) return 1 ;;
+    esac
+  done
 }
 
 failed=0
