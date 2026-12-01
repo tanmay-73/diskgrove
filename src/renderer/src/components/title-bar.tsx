@@ -98,6 +98,11 @@ export function TitleBar() {
             <Separator orientation="vertical" className="mx-1 h-4" />
             <span className="min-w-0 truncate text-xs text-muted-foreground">Installed apps</span>
           </>
+        ) : view === 'cleanup' ? (
+          <>
+            <Separator orientation="vertical" className="mx-1 h-4" />
+            <span className="min-w-0 truncate text-xs text-muted-foreground">Cleanup suggestions</span>
+          </>
         ) : null}
       </div>
       {isMac ? null : (

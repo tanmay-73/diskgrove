@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { AppWindow, FolderOpen, GitCompareArrows, HardDrive, Network, RefreshCw, Usb } from 'lucide-react'
+import { AppWindow, FolderOpen, GitCompareArrows, HardDrive, Network, RefreshCw, Sparkles, Usb } from 'lucide-react'
 import { formatBytes, formatDate, formatNumber, formatPercent } from '@shared/format'
 import type { DriveInfo, DriveKind } from '@shared/types'
 import { Button } from '@/components/ui/button'
@@ -40,7 +40,7 @@ function DriveRing({ used, total }: { used: number; total: number }) {
 }
 
 export function StartScreen() {
-  const { meta, drives, settings, startScan, refreshDrives, showApps } = useScan()
+  const { meta, drives, settings, startScan, refreshDrives, showApps, showCleanup } = useScan()
   const [refreshing, setRefreshing] = useState(false)
   // Recent folders with a saved snapshot, which a new scan can be compared with.
   const [withSnapshots, setWithSnapshots] = useState<ReadonlySet<string>>(new Set())
@@ -97,6 +97,9 @@ export function StartScreen() {
           </Button>
           <Button variant="outline" onClick={showApps}>
             <AppWindow /> Installed apps
+          </Button>
+          <Button variant="outline" onClick={showCleanup}>
+            <Sparkles /> Cleanup suggestions
           </Button>
         </div>
 

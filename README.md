@@ -28,6 +28,9 @@ or deleted without your confirmation.
   document properties. Previews are read-only and never run file content.
 - See how much space each installed app takes, with its icon, version, publisher
   and install date. Filter the list, sort it, reveal an app's folder or scan it.
+- Find caches, temporary files and Trash / Recycle Bin contents that take up space,
+  and move supported caches to Trash / Recycle Bin. See
+  [Cleanup suggestions](#cleanup-suggestions).
 - See what changed since an earlier scan of the same folder: which folders grew,
   shrank, appeared or disappeared, and by how much. **Changes** on a recent scan
   scans it again and opens this view. See [Scan history](#scan-history).
@@ -259,6 +262,43 @@ Each app shows the icon its system shows: the icon a Windows program registered
 (or the one Windows Installer keeps for it) and a Store app's logo, a bundle's
 Finder icon on macOS, and on Linux the icon its menu entry names, from the
 hicolor icon theme or pixmaps. Apps without one get a generic icon.
+
+## Cleanup suggestions
+
+**Cleanup** checks a fixed set of known locations and measures the ones that exist,
+the largest first. Empty ones are left out. Escape or **Stop** ends measuring early;
+the totals then cover only what was measured, and **Refresh** measures everything
+again.
+
+- **Trash / Recycle Bin:** on Windows, your own Recycle Bin on every fixed drive, not
+  other accounts'. On macOS and Linux, the Trash in your user folder, not the ones on
+  other drives.
+- **Temporary files:** your own and the system's temporary folders.
+- **Browsers:** caches of Chrome, Edge, Brave, Vivaldi, Opera and Firefox, plus Arc
+  and Safari on macOS and Chromium on Linux. On Linux this includes the Flatpak
+  versions of Chrome, Chromium, Edge, Brave and Firefox, and the Firefox snap.
+  Bookmarks, history, passwords and cookies are not included.
+- **Packages:** npm (except packages kept by `npx`) and pip caches, the Homebrew
+  cache on macOS and Linux, and apt's downloaded packages on Linux.
+- **Games:** Steam shader caches in every Steam library folder.
+
+Browser caches, Steam shader caches, and npm, pip and Homebrew caches in their
+default locations can be moved to Trash / Recycle Bin, after a native confirmation
+dialog. Close the app that uses a cache first. DiskGrove checks that each folder is
+still the one it listed before moving it, and nothing here is deleted permanently.
+**Moving a cache does not free its space until you empty Trash / Recycle Bin**; its
+size is updated after each move. No scan can start until the move finishes.
+
+Everything else is marked **Reveal only**: Trash / Recycle Bin, temporary folders,
+apt's packages, npm, pip or Homebrew caches moved elsewhere with
+`npm_config_cache`, `PIP_CACHE_DIR` or `HOMEBREW_CACHE`, and on Linux, browser, pip
+and Homebrew caches moved with `XDG_CACHE_HOME`. Flatpak and Snap browser caches
+are not affected by `XDG_CACHE_HOME`. Any suggestion's folder can also be scanned.
+When a suggestion covers several folders, reveal and scan open the largest one; for
+the Recycle Bin, reveal opens the Recycle Bin itself.
+
+Links are not followed. Files DiskGrove cannot read make a size too low; those
+suggestions are marked, and show **Couldn't read** when nothing could be counted.
 
 ## Contributing
 

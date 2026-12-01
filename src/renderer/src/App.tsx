@@ -21,6 +21,7 @@ import { EmptyFoldersView } from '@/components/views/empty-folders-view'
 import { CompareView } from '@/components/views/compare-view'
 import { SearchView } from '@/components/views/search-view'
 import { AppsView } from '@/components/views/apps-view'
+import { CleanupView } from '@/components/views/cleanup-view'
 import { FileGlyph } from '@/components/file-icon'
 import { PreviewPane } from '@/components/preview/preview-pane'
 import { Button } from '@/components/ui/button'
@@ -212,8 +213,8 @@ function Shell() {
         focusSearch()
         return
       }
-      // The installed apps view uses Escape and F5 for its own list.
-      if (view === 'apps') return
+      // The installed apps and cleanup views use Escape and F5 for their own lists.
+      if (view === 'apps' || view === 'cleanup') return
       if (e.key === 'Escape' && scanning) void cancelScan()
       if (e.key === 'F5' && rootPath) {
         e.preventDefault()
@@ -233,6 +234,8 @@ function Shell() {
         <StartScreen />
       ) : view === 'apps' ? (
         <AppsView />
+      ) : view === 'cleanup' ? (
+        <CleanupView />
       ) : (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden animate-pane">
           <Breadcrumbs />

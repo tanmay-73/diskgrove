@@ -367,6 +367,55 @@ export interface AppsProgress extends AppsResult {
   total: number
 }
 
+/** Category of a cleanup suggestion, matching the per-OS cleanup rules. */
+export type CleanupCategory = 'trash' | 'temp' | 'browser' | 'package' | 'game'
+
+/**
+ * - measured: DiskGrove added up the suggestion's folders.
+ * - pending: not measured yet.
+ * - unknown: measuring was stopped first, or the folder disappeared.
+ */
+export type CleanupSizeKind = 'measured' | 'pending' | 'unknown'
+
+export interface CleanupSuggestion {
+  /** Stable across refreshes of the same rule and paths. */
+  id: string
+  name: string
+  category: CleanupCategory
+  description: string
+  /** Primary folder to display, reveal or scan. */
+  location: string
+  /** Number of folders covered by this suggestion (e.g. multiple browser profile caches). */
+  targetCount: number
+  /** Whether this rule supports moving its targets to Trash / Recycle Bin after confirmation. */
+  canTrash: boolean
+  /** True when this suggestion can be moved to Trash and has verified non-empty folders ready to move. */
+  movable: boolean
+  /** Guidance for the user (why a folder is reveal-only, or advice before trashing). */
+  hint: string
+  /** Bytes in the files, null while pending or unknown. */
+  size: number | null
+  /** Bytes occupied on disk, null while pending or unknown. */
+  allocated: number | null
+  /** Number of files counted, null while pending or unknown. */
+  files: number | null
+  sizeKind: CleanupSizeKind
+  /** Some files could not be read, so the measured size may be low. */
+  partial: boolean
+}
+
+export interface CleanupResult {
+  suggestions: CleanupSuggestion[]
+  /** Measuring was stopped, so some sizes are missing. */
+  cancelled: boolean
+}
+
+export interface CleanupProgress extends CleanupResult {
+  phase: 'listing' | 'measuring' | 'done'
+  measured: number
+  total: number
+}
+
 export interface DiskGroveAPI {
   getMeta(): Promise<AppMeta>
   listDrives(): Promise<DriveInfo[]>
@@ -418,6 +467,13 @@ export interface DiskGroveAPI {
   /** The app's icon as an image data URL, or null when it cannot be drawn. */
   getAppIcon(id: string): Promise<string | null>
   onAppsProgress(cb: (p: AppsProgress) => void): () => void
+  /** Cleanup suggestions and their sizes: the last list unless `refresh`, joining a run already in progress. */
+  listCleanup(refresh: boolean): Promise<CleanupResult>
+  cancelCleanup(): Promise<void>
+  revealCleanup(id: string): Promise<void>
+  /** Moves trashable cleanup suggestions to Trash / Recycle Bin after native confirmation. */
+  trashCleanup(ids: string[]): Promise<DeleteResult>
+  onCleanupProgress(cb: (p: CleanupProgress) => void): () => void
   getSettings(): Promise<AppSettings>
   setSettings(partial: Partial<AppSettings>): Promise<AppSettings>
   onSettingsChanged(cb: (settings: AppSettings) => void): () => void
