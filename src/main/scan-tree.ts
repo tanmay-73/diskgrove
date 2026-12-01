@@ -1,8 +1,8 @@
-import type { Stats } from 'node:fs'
+import type { BigIntStats } from 'node:fs'
 import path from 'node:path'
 import { extensionOf } from '@shared/format'
 import type { NodeKind } from '@shared/types'
-import type { FileIdentity } from './file-safety'
+import { statMs, type FileIdentity } from './file-safety'
 
 /** No item: the root's parent, an empty child list, the end of a sibling list. */
 export const NONE = -1
@@ -13,11 +13,11 @@ const UNREADABLE = 4
 const LEFT_OUT = 8
 const LISTED = 16
 
-type Column = Float64Array | Int32Array | Uint32Array | Uint8Array
+type Column = Float64Array | BigInt64Array | Int32Array | Uint32Array | Uint8Array
 
 function grown<T extends Column>(column: T, capacity: number): T {
   const next = new (column.constructor as new (length: number) => T)(capacity)
-  next.set(column)
+  ;(next as { set(source: T): void }).set(column)
   return next
 }
 
@@ -51,7 +51,7 @@ export class ScanTree {
   private extIndex = new Uint32Array(0)
   // What lstat said about the item itself, to tell later whether it was replaced (see file-safety).
   private dev = new Float64Array(0)
-  private ino = new Float64Array(0)
+  private ino = new BigInt64Array(0)
   private birthtime = new Float64Array(0)
   private mode = new Uint32Array(0)
   private ownSize = new Float64Array(0)
@@ -64,8 +64,8 @@ export class ScanTree {
     this.prefix = rootPath.endsWith(path.sep) ? rootPath : rootPath + path.sep
   }
 
-  /** Adds an item as the last child of `parent`; `stats` is its own lstat. */
-  add(name: string, kind: NodeKind, parent: number, stats: Stats): number {
+  /** Adds an item as the last child of `parent`; `identity` comes from its own lstat. */
+  add(name: string, kind: NodeKind, parent: number, identity: FileIdentity): number {
     if (this.count === this.flags.length) this.grow()
     const id = this.count++
     this.names.push(name)
@@ -75,12 +75,12 @@ export class ScanTree {
     this.lastChild[id] = NONE
     this.nextSibling[id] = NONE
     this.extIndex[id] = kind === 'file' ? this.internExt(extensionOf(name)) : 0
-    this.dev[id] = stats.dev
-    this.ino[id] = stats.ino
-    this.birthtime[id] = stats.birthtimeMs
-    this.mode[id] = stats.mode
-    this.ownSize[id] = stats.size
-    this.ownMtime[id] = stats.mtimeMs
+    this.dev[id] = identity.dev
+    this.ino[id] = identity.ino
+    this.birthtime[id] = identity.birthtimeMs
+    this.mode[id] = identity.mode
+    this.ownSize[id] = identity.size
+    this.ownMtime[id] = identity.mtimeMs
     if (parent !== NONE) {
       const last = this.lastChild[parent]
       if (last === NONE) this.firstChild[parent] = id
@@ -123,10 +123,10 @@ export class ScanTree {
     this.ownMtime = grown(this.ownMtime, capacity)
   }
 
-  setTimes(id: number, stats: Stats): void {
-    this.mtime[id] = stats.mtimeMs
-    this.atime[id] = stats.atimeMs
-    this.ctime[id] = stats.ctimeMs
+  setTimes(id: number, stats: BigIntStats): void {
+    this.mtime[id] = statMs(stats.mtimeNs)
+    this.atime[id] = statMs(stats.atimeNs)
+    this.ctime[id] = statMs(stats.ctimeNs)
   }
 
   kind(id: number): NodeKind {

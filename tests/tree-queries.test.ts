@@ -1,4 +1,3 @@
-import type { Stats } from 'node:fs'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -17,11 +16,20 @@ vi.mock('node:timers/promises', async (importOriginal) => {
   }
 })
 vi.mock('electron', () => ({ shell: { trashItem: vi.fn() } }))
+import type { FileIdentity } from '../src/main/file-safety'
 import { joinPath, NONE, ScanTree } from '../src/main/scan-tree'
 import { Scanner } from '../src/main/scanner'
 
-const stats = (n: number) =>
-  ({ dev: 7, ino: 1000 + n, birthtimeMs: 1.5e12 + n, mode: 0o100644, size: n, mtimeMs: 1.6e12 + n }) as Stats
+// A real Windows file ID, too large for a number to hold exactly.
+const FILE_ID = 0x2a0000001803d7n
+const stats = (n: number): FileIdentity => ({
+  dev: 7,
+  ino: FILE_ID + BigInt(n),
+  birthtimeMs: 1.5e12 + n,
+  mode: 0o100644,
+  size: n,
+  mtimeMs: 1.6e12 + n
+})
 
 describe('scan tree', () => {
   it('rebuilds and finds paths below a folder and below a filesystem root', () => {
@@ -58,7 +66,7 @@ describe('scan tree', () => {
     const last = tree.find(path.join(tree.rootPath, 'f5000.bin'))!
     expect(tree.identity(last)).toEqual({
       dev: 7,
-      ino: 6000,
+      ino: FILE_ID + 5000n,
       birthtimeMs: 1.5e12 + 5000,
       mode: 0o100644,
       size: 5000,

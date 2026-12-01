@@ -21,7 +21,7 @@ import { firmlinkDuplicates, virtualDevices } from './mounts'
 import { joinPath, NONE, ScanTree } from './scan-tree'
 import type { ScanOptions } from './validate'
 import { setImmediate as yieldToLoop } from 'node:timers/promises'
-import type { Dirent, Stats } from 'node:fs'
+import type { BigIntStats, Dirent } from 'node:fs'
 import { categoryOf } from '@shared/format'
 import { isWithin as isWithinPath } from '@shared/paths'
 import type {
@@ -243,11 +243,11 @@ export class Scanner {
     this.startedAt = Date.now()
     this.endedAt = 0
 
-    let rootStats: Stats
+    let rootStats: BigIntStats
     try {
       this.rootPath = await resolveScanRoot(this.rootPath)
       this.currentPath = this.rootPath
-      rootStats = await fs.lstat(nativePath(this.rootPath))
+      rootStats = await fs.lstat(nativePath(this.rootPath), { bigint: true })
       const target = await fs.stat(nativePath(this.rootPath))
       if (!target.isDirectory()) throw new Error('Select a directory to scan')
       this.rootAncestors = await ancestorIdentities(this.rootPath)
@@ -261,7 +261,7 @@ export class Scanner {
       throw error
     }
     this.tree = new ScanTree(this.rootPath)
-    this.tree.add(path.basename(this.rootPath) || this.rootPath, 'dir', NONE, rootStats)
+    this.tree.add(path.basename(this.rootPath) || this.rootPath, 'dir', NONE, fileIdentity(rootStats))
     this.folders = 1
 
     this.progressTimer = setInterval(() => this.onProgress?.(this.snapshot()), 200)
@@ -325,10 +325,10 @@ export class Scanner {
    * Whether the link at `linkPath` leads anywhere. A link whose target is missing is recorded for the
    * broken links view; a link that went away or cannot be checked is left alone.
    */
-  private async linkResolves(folder: number, name: string, linkPath: string, identity?: Stats): Promise<boolean> {
+  private async linkResolves(folder: number, name: string, linkPath: string, stats?: BigIntStats): Promise<boolean> {
     const native = nativePath(linkPath)
     try {
-      const own = identity ?? (await fs.lstat(native))
+      const own = stats ?? (await fs.lstat(native, { bigint: true }))
       try {
         await fs.stat(native)
         return true
@@ -384,19 +384,19 @@ export class Scanner {
             return
           }
           try {
-            const identity = await fs.lstat(nativePath(childPath))
-            if (identity.isSymbolicLink()) {
-              const resolves = await this.linkResolves(dir.id, entry.name, childPath, identity)
+            const own = await fs.lstat(nativePath(childPath), { bigint: true })
+            if (own.isSymbolicLink()) {
+              const resolves = await this.linkResolves(dir.id, entry.name, childPath, own)
               if (!resolves || !this.followLinks) {
                 tree.markLeftOut(dir.id)
                 return
               }
             }
-            const st = identity.isSymbolicLink() ? await fs.stat(nativePath(childPath)) : identity
+            const st = own.isSymbolicLink() ? await fs.stat(nativePath(childPath), { bigint: true }) : own
             // Mount points of virtual filesystems are listed but their contents are not real data.
-            const virtual = this.virtualDevices.has(st.dev)
+            const virtual = this.virtualDevices.has(Number(st.dev))
             if (st.isDirectory()) {
-              const child = tree.add(entry.name, 'dir', dir.id, identity)
+              const child = tree.add(entry.name, 'dir', dir.id, fileIdentity(own))
               tree.setTimes(child, st)
               this.folders++
               this.bumpAncestors(dir.id, 0, 0, 0, 1)
@@ -410,7 +410,7 @@ export class Scanner {
 
             const size = Number(st.size) || 0
             const alloc = allocatedOf(size, st)
-            const file = tree.add(entry.name, 'file', dir.id, identity)
+            const file = tree.add(entry.name, 'file', dir.id, fileIdentity(own))
             tree.setTimes(file, st)
             this.files++
             this.bumpAncestors(file, size, alloc, 1, 0)
@@ -1174,14 +1174,18 @@ async function hashFile(
   const hash = createHash('sha256')
   const file = await fs.open(nativePath(filePath), 'r')
   try {
-    if (!sameEntry(identity, await file.stat())) throw new Error('File changed since the scan')
+    if (!sameEntry(identity, fileIdentity(await file.stat({ bigint: true })))) {
+      throw new Error('File changed since the scan')
+    }
     if (mode === 'full' || size <= SAMPLE_HEAD) {
       await digestRange(hash, file, 0, size, stopped)
     } else {
       await digestRange(hash, file, 0, SAMPLE_HEAD, stopped)
       await digestRange(hash, file, Math.max(0, size - SAMPLE_TAIL), size, stopped)
     }
-    if (!sameEntry(identity, await file.stat())) throw new Error('File changed while hashing')
+    if (!sameEntry(identity, fileIdentity(await file.stat({ bigint: true })))) {
+      throw new Error('File changed while hashing')
+    }
     hash.update(String(size))
     return hash.digest('hex')
   } finally {

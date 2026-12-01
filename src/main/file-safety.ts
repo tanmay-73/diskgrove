@@ -1,4 +1,4 @@
-import type { Stats } from 'node:fs'
+import type { BigIntStats } from 'node:fs'
 import path from 'node:path'
 import { fs } from './real-fs'
 
@@ -7,7 +7,23 @@ export interface PathIdentity {
   stats: FileIdentity
 }
 
-export type FileIdentity = Pick<Stats, 'dev' | 'ino' | 'birthtimeMs' | 'mode' | 'size' | 'mtimeMs'>
+/**
+ * What tells one item from another. `ino` is a bigint because Windows file IDs use all 64 bits: as
+ * numbers they are rounded above 2^53, and different files in one folder often get the same one.
+ */
+export interface FileIdentity {
+  dev: number
+  ino: bigint
+  birthtimeMs: number
+  mode: number
+  size: number
+  mtimeMs: number
+}
+
+/** A bigint stat time in milliseconds. `mtimeMs` and the like drop the fraction in bigint stats. */
+export function statMs(ns: bigint): number {
+  return Number(ns) / 1e6
+}
 
 /**
  * How closely an item must still match the scan before an action touches it.
@@ -22,16 +38,23 @@ export type ItemCheck = 'read' | 'act' | 'delete'
 const S_IFMT = 0o170000
 const S_IFDIR = 0o040000
 
-export function fileIdentity(stats: Stats): FileIdentity {
-  const { dev, ino, birthtimeMs, mode, size, mtimeMs } = stats
-  return { dev, ino, birthtimeMs, mode, size, mtimeMs }
+/** Takes only bigint stats, as the file ID in regular ones is already rounded. */
+export function fileIdentity(stats: BigIntStats): FileIdentity {
+  return {
+    dev: Number(stats.dev),
+    ino: stats.ino,
+    birthtimeMs: statMs(stats.birthtimeNs),
+    mode: Number(stats.mode),
+    size: Number(stats.size),
+    mtimeMs: statMs(stats.mtimeNs)
+  }
 }
 
 export async function ancestorIdentities(target: string): Promise<PathIdentity[]> {
   const identities: PathIdentity[] = []
   let current = path.dirname(target)
   while (true) {
-    identities.push({ path: current, stats: fileIdentity(await fs.lstat(current)) })
+    identities.push({ path: current, stats: fileIdentity(await fs.lstat(current, { bigint: true })) })
     const parent = path.dirname(current)
     if (parent === current) return identities
     current = parent
@@ -39,11 +62,11 @@ export async function ancestorIdentities(target: string): Promise<PathIdentity[]
 }
 
 // Birth time is left out: Linux without statx reports ctime there, which moves with every rename.
-function sameObject(before: FileIdentity, after: Stats): boolean {
+function sameObject(before: FileIdentity, after: FileIdentity): boolean {
   return before.dev === after.dev && before.ino === after.ino && (before.mode & S_IFMT) === (after.mode & S_IFMT)
 }
 
-export function sameEntry(before: FileIdentity, after: Stats): boolean {
+export function sameEntry(before: FileIdentity, after: FileIdentity): boolean {
   return (
     sameObject(before, after) &&
     before.birthtimeMs === after.birthtimeMs &&
@@ -74,18 +97,18 @@ export async function assertUnchanged(
   for (let i = identities.length - 1; i >= 0; i--) {
     const { path: target, stats: before } = identities[i]
     const leaf = i === 0
-    let current: Stats
+    let stats: BigIntStats
     try {
-      current = await fs.lstat(target)
+      stats = await fs.lstat(target, { bigint: true })
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code
       if (code === 'ENOENT' || code === 'ENOTDIR') throw stale(target, leaf, 'no longer exists', source)
       throw error
     }
+    const current = fileIdentity(stats)
     if (!sameObject(before, current)) throw stale(target, leaf, `was replaced ${since}`, source)
     if (check === 'read') continue
-    if (current.isSymbolicLink() && !(leaf && check === 'delete'))
-      throw stale(target, leaf, 'is a symbolic link', source)
+    if (stats.isSymbolicLink() && !(leaf && check === 'delete')) throw stale(target, leaf, 'is a symbolic link', source)
     if (!sameEntry(before, current)) throw stale(target, leaf, `changed ${since}`, source)
   }
 }

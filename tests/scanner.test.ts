@@ -147,6 +147,32 @@ describe('file actions', () => {
     expect(await fs.readFile(target, 'utf8')).toBe('new')
   })
 
+  it('tells apart files whose IDs round to the same number, as on Windows', async () => {
+    const target = path.join(root, 'file.txt')
+    await fs.writeFile(target, 'same')
+    const before = 0x2a0000001803d7n
+    const after = 0x2a0000001803d8n
+    expect(Number(before)).toBe(Number(after))
+
+    // Only the ID differs, so no other check can notice the replacement.
+    let id = before
+    const lstat = fs.lstat.bind(fs)
+    vi.spyOn(fs, 'lstat').mockImplementation(async (...args: Parameters<typeof fs.lstat>) => {
+      const stats = await lstat(...args)
+      if (String(args[0]).endsWith('file.txt')) {
+        Object.defineProperty(stats, 'ino', { value: typeof stats.ino === 'bigint' ? id : Number(id) })
+      }
+      return stats
+    })
+    await scanner.start(root)
+    await scanner.assertCurrent(target, 'act')
+    id = after
+    await expect(scanner.assertCurrent(target, 'read')).rejects.toThrow('replaced')
+    await expect(scanner.assertCurrent(target, 'act')).rejects.toThrow('replaced')
+    expect((await scanner.deletePath(target, 'permanent')).ok).toBe(false)
+    expect(await fs.readFile(target, 'utf8')).toBe('same')
+  })
+
   it('lets previews read a file edited in place, but refuses to act on it', async () => {
     const target = path.join(root, 'file.txt')
     await fs.writeFile(target, 'old')

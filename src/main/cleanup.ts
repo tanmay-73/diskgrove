@@ -87,7 +87,7 @@ interface PreparedTrash {
 async function captureIdentity(target: string): Promise<PathIdentity[] | null> {
   try {
     const native = nativePath(target)
-    const stats = await fs.lstat(native)
+    const stats = await fs.lstat(native, { bigint: true })
     if (stats.isSymbolicLink() || !stats.isDirectory()) return null
     const ancestors = await ancestorIdentities(target)
     return [{ path: native, stats: fileIdentity(stats) }, ...ancestors]

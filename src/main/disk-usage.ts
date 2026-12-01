@@ -22,10 +22,11 @@ export function displayPath(p: string): string {
 }
 
 /** Space a file takes on disk: its block count where the filesystem reports one, else whole 4 KiB clusters. */
-export function allocatedOf(size: number, stats: Stats): number {
-  if (typeof stats.blocks === 'number') {
+export function allocatedOf(size: number, stats: { blocks?: number | bigint }): number {
+  if (stats.blocks !== undefined) {
+    const blocks = Number(stats.blocks)
     // Outside Windows a zero block count is exact: sparse, inline and virtual files occupy nothing.
-    if (stats.blocks > 0 || process.platform !== 'win32') return stats.blocks * 512
+    if (blocks > 0 || process.platform !== 'win32') return blocks * 512
   }
   if (size <= 0) return 0
   return Math.ceil(size / CLUSTER) * CLUSTER
