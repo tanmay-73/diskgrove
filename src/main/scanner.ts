@@ -23,6 +23,7 @@ import type { ScanOptions } from './validate'
 import { setImmediate as yieldToLoop } from 'node:timers/promises'
 import type { Dirent, Stats } from 'node:fs'
 import { categoryOf } from '@shared/format'
+import { isWithin as isWithinPath } from '@shared/paths'
 import type {
   AgeBucket,
   BrokenLink,
@@ -1065,6 +1066,53 @@ export class Scanner {
     this.files = tree.fileCount[0]
     this.folders = tree.folderCount[0] + 1
     return { ok: true }
+  }
+
+  /**
+   * Removes items deleted outside the scan (such as by Cleanup suggestions) from the loaded scan
+   * tree so totals and views stay current. Unloads the scan when its root is gone.
+   */
+  forgetDeleted(targets: readonly string[]): { changed: boolean; rootRemoved: boolean } {
+    if (this.running || !this.rootPath) return { changed: false, rootRemoved: false }
+    const foldedRoot = foldPath(this.rootPath)
+    let changed = false
+    for (const target of targets) {
+      const normalized = displayPath(path.resolve(target))
+      if (isWithinPath(foldPath(normalized), foldedRoot)) {
+        this.unload()
+        return { changed: false, rootRemoved: true }
+      }
+      const id = this.getId(normalized)
+      if (id !== null && id !== 0 && !this.tree.isRemoved(id)) {
+        this.tree.remove(id)
+        changed = true
+      }
+    }
+    if (changed) {
+      this.unreadable = this.unreadable.filter((item) => !this.tree.isRemoved(item.folder))
+      this.brokenLinks = this.brokenLinks.filter((link) => !this.tree.isRemoved(link.folder))
+      this.bytes = this.tree.size[0]
+      this.allocated = this.tree.allocated[0]
+      this.files = this.tree.fileCount[0]
+      this.folders = this.tree.folderCount[0] + 1
+    }
+    return { changed, rootRemoved: false }
+  }
+
+  private unload(): void {
+    this.tree = new ScanTree('')
+    this.rootPath = ''
+    this.rootAncestors = []
+    this.currentPath = ''
+    this.unreadable = []
+    this.brokenLinks = []
+    this.files = 0
+    this.folders = 0
+    this.bytes = 0
+    this.allocated = 0
+    this.startedAt = 0
+    this.endedAt = 0
+    this.stoppedEarly = false
   }
 
   /** Removes a broken link the scan found. Only the link goes: there is nothing behind it. */

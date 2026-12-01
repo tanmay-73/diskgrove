@@ -52,15 +52,25 @@ export function sameEntry(before: FileIdentity, after: Stats): boolean {
   )
 }
 
-function stale(target: string, leaf: boolean, problem: string): Error {
+/** Where an item's identity was recorded, so an error can say how to update it. */
+export type IdentitySource = 'scan' | 'list'
+
+const UPDATE_STEP: Record<IdentitySource, string> = { scan: 'Rescan', list: 'Refresh the list' }
+
+function stale(target: string, leaf: boolean, problem: string, source: IdentitySource): Error {
   const name = path.basename(target) || target
   const subject = leaf ? `“${name}”` : `The folder “${name}” above this item`
-  return new Error(`${subject} ${problem}. Rescan before continuing.`)
+  return new Error(`${subject} ${problem}. ${UPDATE_STEP[source]} before continuing.`)
 }
 
 // Check ancestors too: lstat of the leaf alone follows a replaced parent junction.
 // These checks reduce stale-path mistakes but are not an atomic filesystem operation.
-export async function assertUnchanged(identities: PathIdentity[], check: ItemCheck): Promise<void> {
+export async function assertUnchanged(
+  identities: PathIdentity[],
+  check: ItemCheck,
+  source: IdentitySource = 'scan'
+): Promise<void> {
+  const since = source === 'scan' ? 'after the scan' : 'after it was listed'
   for (let i = identities.length - 1; i >= 0; i--) {
     const { path: target, stats: before } = identities[i]
     const leaf = i === 0
@@ -69,12 +79,13 @@ export async function assertUnchanged(identities: PathIdentity[], check: ItemChe
       current = await fs.lstat(target)
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code
-      if (code === 'ENOENT' || code === 'ENOTDIR') throw stale(target, leaf, 'no longer exists')
+      if (code === 'ENOENT' || code === 'ENOTDIR') throw stale(target, leaf, 'no longer exists', source)
       throw error
     }
-    if (!sameObject(before, current)) throw stale(target, leaf, 'was replaced after the scan')
+    if (!sameObject(before, current)) throw stale(target, leaf, `was replaced ${since}`, source)
     if (check === 'read') continue
-    if (current.isSymbolicLink() && !(leaf && check === 'delete')) throw stale(target, leaf, 'is a symbolic link')
-    if (!sameEntry(before, current)) throw stale(target, leaf, 'changed after the scan')
+    if (current.isSymbolicLink() && !(leaf && check === 'delete'))
+      throw stale(target, leaf, 'is a symbolic link', source)
+    if (!sameEntry(before, current)) throw stale(target, leaf, `changed ${since}`, source)
   }
 }

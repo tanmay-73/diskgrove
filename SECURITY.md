@@ -61,6 +61,27 @@ and passes them on only when their first bytes show PNG, JPEG or ICO data, or as
 an SVG file, which an `<img>` element renders without running scripts or loading
 anything else. Windows draws executable icons without running the program.
 
+Cleanup suggestions discover fixed per-OS cache, temp and Trash / Recycle Bin
+locations in the main process, plus Steam shader caches from `libraryfolders.vdf`
+(and on Windows, Steam's registry keys and the current user's SID via the same
+fixed PowerShell path). On Windows, only that user's own Recycle Bin folders are
+measured, and revealing the Recycle Bin starts Explorer from the Windows folder
+with a fixed argument.
+Custom cache locations from environment variables (`npm_config_cache`,
+`PIP_CACHE_DIR`, `HOMEBREW_CACHE`, and `XDG_CACHE_HOME` on Linux) are always
+reveal-only so arbitrary folders cannot be moved to Trash. On Linux, known browser
+profile folders, anything inside them and the folders above them cannot be moved
+either. Measuring never follows links or junctions, skips other
+filesystems inside temporary folders, and compares canonical real paths against
+protected user and system directories while still rejecting symbolic links as
+targets. The renderer reveals or trashes suggestions only by opaque IDs from the
+latest list. Listing and trashing cannot overlap. Reveal-only items (Trash /
+Recycle Bin, temp folders, custom env overrides and apt's system cache) cannot be
+trashed. Trashing snapshots the exact folders and identities before opening the
+native confirmation dialog with Cancel as default, rechecks those identities
+before calling `shell.trashItem`, updates any open scan (unloading it if its
+root was moved), and never deletes permanently or silently.
+
 HTML reports escape data and apply a CSP. CSV cells with formula-like prefixes
 are escaped. Reports and settings are written to exclusive temporary files and
 renamed into place, with POSIX mode 0600; Windows uses the destination folder's

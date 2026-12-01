@@ -73,14 +73,26 @@ class UsageCounter {
   }
 }
 
+export interface MeasureOptions {
+  /** Skip subdirectories mounted on a different filesystem/device (e.g. AppImages or drives under /tmp). */
+  sameDevice?: boolean
+  /** Lowercase names of files directly inside the folder to leave out, such as `desktop.ini`. */
+  ignoreRootFiles?: readonly string[]
+}
+
 /**
  * Size of everything below `folder`. Links and junctions inside it are not followed, so nothing
  * outside the folder is counted; `folder` itself may be one, as for an app moved to another drive.
  * Throws when `folder` is missing or not a folder; returns null when cancelled.
  */
-export async function measureFolder(folder: string, cancelled: () => boolean): Promise<Usage | null> {
+export async function measureFolder(
+  folder: string,
+  cancelled: () => boolean,
+  options?: MeasureOptions
+): Promise<Usage | null> {
   const root = await fs.stat(nativePath(folder))
   if (!root.isDirectory()) throw Object.assign(new Error(`Not a folder: ${folder}`), { code: 'ENOTDIR' })
+  const rootDev = root.dev
   const counter = new UsageCounter()
   await walkQueue(
     folder,
@@ -97,9 +109,18 @@ export async function measureFolder(folder: string, cancelled: () => boolean): P
         if (cancelled() || isLink(entry)) return
         const child = path.join(dir, entry.name)
         if (entry.isDirectory()) {
+          if (options?.sameDevice) {
+            try {
+              if ((await fs.lstat(nativePath(child))).dev !== rootDev) return
+            } catch (error) {
+              counter.fail(error)
+              return
+            }
+          }
           enqueue(child)
           return
         }
+        if (dir === folder && options?.ignoreRootFiles?.includes(entry.name.toLowerCase())) return
         try {
           counter.add(await fs.lstat(nativePath(child)))
         } catch (error) {

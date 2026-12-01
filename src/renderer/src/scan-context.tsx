@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -60,8 +61,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   recents: []
 }
 
-/** The start screen, the scan views, or the installed apps, which leave the scan in place. */
-export type AppView = 'start' | 'scan' | 'apps'
+/** The start screen, the scan views, installed apps or cleanup suggestions, which leave the scan in place. */
+export type AppView = 'start' | 'scan' | 'apps' | 'cleanup'
 
 /** A finished search and the query it answered; `root` is the folder it covered. */
 export interface SearchResults extends SearchResult {
@@ -144,12 +145,17 @@ interface ScanContextValue {
   cancelScan: () => Promise<void>
   goHome: () => void
   showApps: () => void
+  showCleanup: () => void
   selectPath: (path: string) => void
   toggleExpanded: (path: string) => void
   runSearch: () => Promise<void>
   loadDuplicates: () => Promise<void>
   cancelDuplicates: () => Promise<void>
   confirmDelete: (mode: DeleteMode) => Promise<void>
+  /** Cleanup suggestions are being confirmed or moved to Trash; no scan can start meanwhile. */
+  cleanupTrashing: boolean
+  /** Moves cleanup suggestions to Trash after confirmation and keeps an open scan in sync. */
+  trashCleanup: (ids: string[]) => Promise<DeleteResult>
   exportReport: (format: 'csv' | 'json' | 'html') => Promise<void>
   openItem: (path: string) => Promise<void>
   revealItem: (path: string) => Promise<void>
@@ -209,7 +215,11 @@ export function ScanProvider({ children }: { children: ReactNode }) {
   const [pendingDelete, setPendingDelete] = useState<NodeSummary[] | null>(null)
   const [previewItem, setPreviewItem] = useState<NodeSummary | null>(null)
   const [toast, setToast] = useState<string | null>(null)
+  const [cleanupTrashing, setCleanupTrashing] = useState(false)
   const scanInFlight = useRef(false)
+  const cleanupInFlight = useRef(false)
+  /** Whether a scan is open here: the main process keeps its last scan after going home. */
+  const scanOpen = useRef(false)
   const branchesInFlight = useRef<Promise<void> | null>(null)
   const branchRefreshEpoch = useRef(0)
   const sideDataEpoch = useRef(0)
@@ -245,8 +255,9 @@ export function ScanProvider({ children }: { children: ReactNode }) {
       setScanning(p.running)
     })
     const offC = api.onComplete((r) => {
-      setComplete(r)
       setScanning(false)
+      if (!scanOpen.current) return
+      setComplete(r)
       setProgress((prev) =>
         prev
           ? {
@@ -422,6 +433,11 @@ export function ScanProvider({ children }: { children: ReactNode }) {
 
   const startScan = useCallback(
     async (requested: string, nextTab: RightTab = 'details') => {
+      // Checked before anything changes: the main process would refuse the scan and leave its old one loaded.
+      if (cleanupInFlight.current) {
+        showToast('Wait for cleanup to finish before starting a scan')
+        return
+      }
       if (scanInFlight.current || scanning || dupLoading) {
         showToast('Wait for the current scan or duplicate search to finish')
         return
@@ -437,6 +453,7 @@ export function ScanProvider({ children }: { children: ReactNode }) {
         return
       }
       branchRefreshEpoch.current++
+      scanOpen.current = true
       setView('scan')
       setRootPath(path)
       setSelectedPath(path)
@@ -477,11 +494,11 @@ export function ScanProvider({ children }: { children: ReactNode }) {
           skipHidden: settings.skipHidden,
           exclude: settings.exclude
         })
+        // The effects above reload the views when `scanning` ends. Refreshing from here would use the
+        // folder that was open before this scan and replace the new one's list.
         setScanSettled(true)
         const s = await window.diskgrove.getSettings()
         setSettings(s)
-        await refreshVisible()
-        await loadSideData()
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Scan failed')
         setScanning(false)
@@ -490,26 +507,16 @@ export function ScanProvider({ children }: { children: ReactNode }) {
         scanInFlight.current = false
       }
     },
-    [
-      settings.followLinks,
-      settings.skipHidden,
-      settings.exclude,
-      scanning,
-      dupLoading,
-      refreshVisible,
-      loadSideData,
-      showToast
-    ]
+    [settings.followLinks, settings.skipHidden, settings.exclude, scanning, dupLoading, showToast]
   )
 
   const cancelScan = useCallback(async () => {
     await window.diskgrove.cancelScan()
   }, [])
 
-  const goHome = useCallback(() => {
+  const clearScan = useCallback(() => {
     branchRefreshEpoch.current++
-    if (scanning) void window.diskgrove.cancelScan()
-    setView('start')
+    scanOpen.current = false
     setRootPath(null)
     setSelectedPath(null)
     setSelectedNode(null)
@@ -527,11 +534,22 @@ export function ScanProvider({ children }: { children: ReactNode }) {
     setSearchResult(null)
     setSearching(false)
     setFocusRequest(null)
+  }, [])
+
+  const goHome = useCallback(() => {
+    if (scanning) void window.diskgrove.cancelScan()
+    setView('start')
+    clearScan()
     void refreshDrives()
-  }, [scanning, refreshDrives])
+  }, [scanning, clearScan, refreshDrives])
 
   const showApps = useCallback(() => {
     setView('apps')
+    setPreviewItem(null)
+  }, [])
+
+  const showCleanup = useCallback(() => {
+    setView('cleanup')
     setPreviewItem(null)
   }, [])
 
@@ -750,6 +768,61 @@ export function ScanProvider({ children }: { children: ReactNode }) {
     [pendingDelete, selectedPath, meta, refreshVisible, loadSideData, showToast]
   )
 
+  const syncDeletedPaths = useCallback(
+    async (deleted: string[]) => {
+      if (!rootPath || deleted.length === 0) return
+      const fold = (p: string) => (meta?.platform === 'win32' || meta?.platform === 'darwin' ? p.toLowerCase() : p)
+      const foldedRoot = fold(rootPath)
+      const foldedDeleted = deleted.map(fold)
+      // If the scanned folder itself (or an ancestor) was moved to Trash, clear the scan. Only the scan
+      // view needs it, so any other view stays open.
+      if (foldedDeleted.some((p) => isWithin(p, foldedRoot))) {
+        clearScan()
+        setView((current) => (current === 'scan' ? 'start' : current))
+        return
+      }
+      if (!foldedDeleted.some((p) => isWithin(foldedRoot, p))) return
+      setDuplicates([])
+      setCompareNonce((n) => n + 1)
+      setSearchNonce((n) => n + 1)
+      setPreviewItem((current) =>
+        current && foldedDeleted.some((p) => isWithin(p, fold(current.path))) ? null : current
+      )
+      if (selectedPath && foldedDeleted.some((p) => isWithin(p, fold(selectedPath)))) {
+        const surviving = pathCrumbs(rootPath, selectedPath)
+          .reverse()
+          .find((crumb) => !foldedDeleted.some((p) => isWithin(p, fold(crumb.path))))
+        // The new selection reloads the scan view by itself.
+        setSelectedPath(surviving?.path ?? rootPath)
+        return
+      }
+      await refreshVisible()
+      await loadSideData()
+    },
+    [rootPath, selectedPath, meta?.platform, clearScan, refreshVisible, loadSideData]
+  )
+
+  // A move can take minutes, so it is synced with what is open when it ends, not when it started.
+  const latestSync = useRef(syncDeletedPaths)
+  useLayoutEffect(() => {
+    latestSync.current = syncDeletedPaths
+  }, [syncDeletedPaths])
+
+  const trashCleanup = useCallback(async (ids: string[]) => {
+    if (scanInFlight.current) throw new Error('Wait for the current scan to finish')
+    if (cleanupInFlight.current) throw new Error('Wait for the current cleanup action to finish')
+    cleanupInFlight.current = true
+    setCleanupTrashing(true)
+    try {
+      const result = await window.diskgrove.trashCleanup(ids)
+      if (result.deleted.length > 0) void latestSync.current(result.deleted)
+      return result
+    } finally {
+      cleanupInFlight.current = false
+      setCleanupTrashing(false)
+    }
+  }, [])
+
   const exportReport = useCallback(
     async (format: 'csv' | 'json' | 'html') => {
       try {
@@ -851,12 +924,15 @@ export function ScanProvider({ children }: { children: ReactNode }) {
       cancelScan,
       goHome,
       showApps,
+      showCleanup,
       selectPath,
       toggleExpanded,
       runSearch,
       loadDuplicates,
       cancelDuplicates,
       confirmDelete,
+      cleanupTrashing,
+      trashCleanup,
       exportReport,
       openItem,
       revealItem
@@ -911,6 +987,7 @@ export function ScanProvider({ children }: { children: ReactNode }) {
       cancelScan,
       goHome,
       showApps,
+      showCleanup,
       selectPath,
       toggleExpanded,
       runSearch,
@@ -924,6 +1001,8 @@ export function ScanProvider({ children }: { children: ReactNode }) {
       loadDuplicates,
       cancelDuplicates,
       confirmDelete,
+      cleanupTrashing,
+      trashCleanup,
       exportReport,
       openItem,
       revealItem

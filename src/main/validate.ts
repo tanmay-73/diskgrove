@@ -120,6 +120,22 @@ export function asAppId(value: unknown): string {
   return value
 }
 
+const MAX_CLEANUP_BATCH = 200
+
+/** A cleanup suggestion's ID as the cleanup list reports it. */
+export function asCleanupId(value: unknown): string {
+  if (typeof value !== 'string' || !/^[0-9a-f]{16}$/.test(value)) throw new IpcArgumentError('unsupported cleanup id')
+  return value
+}
+
+export function asCleanupIdList(value: unknown): string[] {
+  if (!Array.isArray(value)) throw new IpcArgumentError('cleanup ids must be an array')
+  if (value.length === 0 || value.length > MAX_CLEANUP_BATCH) {
+    throw new IpcArgumentError('cleanup ids has an invalid length')
+  }
+  return value.map((item) => asCleanupId(item))
+}
+
 export function asFormat(value: unknown): ReportFormat {
   if (typeof value !== 'string' || !FORMATS.has(value)) throw new IpcArgumentError('unsupported report format')
   return value as ReportFormat

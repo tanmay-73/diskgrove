@@ -4,7 +4,8 @@ import path from 'node:path'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import type { IpcMainInvokeEvent } from 'electron'
 import { MEDIA_SCHEME } from '../src/shared/preview'
-import type { FileChunk, ScanComparison, SnapshotInfo } from '../src/shared/types'
+import type { CleanupRule } from '../src/main/cleanup-common'
+import type { CleanupResult, FileChunk, ScanComparison, SnapshotInfo } from '../src/shared/types'
 
 const harness = vi.hoisted(() => ({
   handlers: new Map<string, (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown>(),
@@ -13,6 +14,8 @@ const harness = vi.hoisted(() => ({
   prompt: vi.fn(),
   open: vi.fn(async () => ''),
   trash: vi.fn(),
+  cleanupRules: [] as CleanupRule[],
+  openRecycleBin: vi.fn(async () => undefined),
   media: null as ((request: Request) => Promise<Response>) | null
 }))
 
@@ -55,6 +58,13 @@ vi.mock('electron', () => {
   }
 })
 vi.mock('../src/main/drives', () => ({ spaceAt: async () => ({ total: 0, free: 0 }), listDrives: async () => [] }))
+// Only the rules a test sets are listed, never this computer's own caches.
+vi.mock('../src/main/cleanup-windows', () => ({
+  discoverWindowsCleanup: async () => harness.cleanupRules,
+  openRecycleBin: harness.openRecycleBin
+}))
+vi.mock('../src/main/cleanup-macos', () => ({ discoverMacCleanup: async () => harness.cleanupRules }))
+vi.mock('../src/main/cleanup-linux', () => ({ discoverLinuxCleanup: async () => harness.cleanupRules }))
 
 let fixture: string
 let root: string
@@ -232,6 +242,84 @@ it('reveals installed apps and draws their icons by the ID the list gave them, n
   expect(shell.showItemInFolder).not.toHaveBeenCalled()
   await expect(Promise.resolve().then(() => invoke('apps:icon', target))).rejects.toThrow('app id')
   expect(await invoke('apps:icon', '0123456789abcdef')).toBeNull()
+})
+
+it('reveals and trashes cleanup suggestions only by listed ID, never by raw path', async () => {
+  const { shell } = await import('electron')
+  vi.mocked(shell.showItemInFolder).mockClear()
+  harness.prompt.mockClear()
+  await expect(Promise.resolve().then(() => invoke('cleanup:reveal', root))).rejects.toThrow('cleanup id')
+  await expect(invoke('cleanup:reveal', '0123456789abcdef')).rejects.toThrow('no longer in the list')
+  expect(shell.showItemInFolder).not.toHaveBeenCalled()
+  await expect(invoke('cleanup:trash', [root])).rejects.toThrow('cleanup id')
+  await expect(invoke('cleanup:trash', ['0123456789abcdef'])).rejects.toThrow('no longer in the list')
+  expect(harness.prompt).not.toHaveBeenCalled()
+})
+
+it('opens the Recycle Bin itself instead of selecting its hidden folder', async () => {
+  const { shell } = await import('electron')
+  vi.mocked(shell.showItemInFolder).mockClear()
+  const base = { category: 'trash' as const, description: '', canTrash: false, hint: '' }
+  const other = path.join(fixture, 'other')
+  await fs.mkdir(other)
+  await fs.writeFile(path.join(other, 'a.bin'), 'x')
+  harness.cleanupRules = [
+    { ...base, ruleId: 'bin', name: 'Recycle Bin', paths: [root], reveal: 'recycle-bin' },
+    { ...base, ruleId: 'other', name: 'Other', paths: [other] }
+  ]
+  try {
+    const { suggestions } = (await invoke('cleanup:list', true)) as CleanupResult
+    const idOf = (name: string) => suggestions.find((s) => s.name === name)!.id
+    await invoke('cleanup:reveal', idOf('Recycle Bin'))
+    expect(harness.openRecycleBin).toHaveBeenCalledTimes(1)
+    expect(shell.showItemInFolder).not.toHaveBeenCalled()
+    await invoke('cleanup:reveal', idOf('Other'))
+    expect(harness.openRecycleBin).toHaveBeenCalledTimes(1)
+    expect(shell.showItemInFolder).toHaveBeenCalledWith(other)
+  } finally {
+    harness.cleanupRules = []
+    await fs.rm(other, { recursive: true, force: true })
+  }
+})
+
+it('moves a confirmed cleanup suggestion and unloads the scan when its root was moved', async () => {
+  const cache = path.join(root, 'cache')
+  await fs.mkdir(cache)
+  await fs.writeFile(path.join(cache, 'a.bin'), 'cached')
+  const rule = { category: 'package' as const, description: '', canTrash: true, hint: '' }
+  const listOne = async (name: string, folder: string) => {
+    harness.cleanupRules = [{ ...rule, ruleId: name, name, paths: [folder] }]
+    return ((await invoke('cleanup:list', true)) as CleanupResult).suggestions[0].id
+  }
+  harness.trash.mockReset()
+  harness.prompt.mockReset()
+  try {
+    await invoke('scan:start', root, {})
+    const cacheId = await listOne('cache', cache)
+
+    harness.prompt.mockResolvedValue({ response: 0 })
+    expect(await invoke('cleanup:trash', [cacheId])).toEqual({ mode: 'trash', deleted: [], failed: [] })
+    expect(harness.trash).not.toHaveBeenCalled()
+    expect(await invoke('scan:node', cache)).toMatchObject({ path: cache })
+
+    // Moving a folder inside the scan only takes that folder out of it.
+    harness.prompt.mockResolvedValue({ response: 1 })
+    expect(await invoke('cleanup:trash', [cacheId])).toEqual({ mode: 'trash', deleted: [cache], failed: [] })
+    expect(harness.trash).toHaveBeenCalledWith(cache)
+    expect(await invoke('scan:node', cache)).toBeNull()
+    expect(await invoke('scan:node', root)).toMatchObject({ path: root })
+
+    // Moving the scanned folder itself leaves no scan to browse or export.
+    expect(await invoke('cleanup:trash', [await listOne('root', root)])).toMatchObject({ deleted: [root] })
+    expect(await invoke('scan:node', root)).toBeNull()
+    expect(await invoke('export:report', 'json')).toBeNull()
+  } finally {
+    harness.cleanupRules = []
+    harness.trash.mockReset()
+    harness.prompt.mockReset()
+    await fs.rm(cache, { recursive: true, force: true })
+    await invoke('scan:start', root, {})
+  }
 })
 
 it('cannot bypass native confirmation by invoking delete directly', async () => {

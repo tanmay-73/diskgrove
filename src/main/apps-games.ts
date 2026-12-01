@@ -271,7 +271,7 @@ export function parseHeroicGog(json: string, p: PathApi): EpicManifest[] {
 }
 
 /** The library folders of every Steam install, each once. */
-async function steamLibraryFolders(roots: string[], p: PathApi): Promise<string[]> {
+export async function steamLibraryFolders(roots: string[], p: PathApi): Promise<string[]> {
   const libraries = new Map<string, string>()
   const add = async (folder: string) => {
     const resolved = p.normalize(folder)

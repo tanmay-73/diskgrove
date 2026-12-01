@@ -14,6 +14,7 @@ import {
   PieChart,
   RefreshCw,
   SlidersHorizontal,
+  Sparkles,
   Square,
   Table2,
   Target,
@@ -80,6 +81,7 @@ export function Ribbon() {
     cancelScan,
     goHome,
     showApps,
+    showCleanup,
     settings,
     applySettings,
     exportReport
@@ -153,6 +155,19 @@ export function Ribbon() {
         >
           <AppWindow />
           <span className="hidden lg:inline">Apps</span>
+        </Button>
+      </Tip>
+      <Tip label="Cleanup suggestions">
+        <Button
+          variant={view === 'cleanup' ? 'secondary' : 'ghost'}
+          size="sm"
+          className={cn('shrink-0', view === 'cleanup' && 'text-foreground')}
+          aria-label="Cleanup suggestions"
+          aria-pressed={view === 'cleanup'}
+          onClick={showCleanup}
+        >
+          <Sparkles />
+          <span className="hidden lg:inline">Cleanup</span>
         </Button>
       </Tip>
 

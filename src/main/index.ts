@@ -6,6 +6,8 @@ import { stepFontScale } from '@shared/font-scale'
 import { trafficLightPosition } from '@shared/title-bar'
 import type { NodeSummary } from '@shared/types'
 import { AppCatalog } from './apps'
+import { CleanupCatalog } from './cleanup'
+import { openRecycleBin } from './cleanup-windows'
 import { nativePath } from './disk-usage'
 import { listDrives, spaceAt } from './drives'
 import { exportReport } from './export'
@@ -28,6 +30,8 @@ import {
 } from './snapshots'
 import {
   asAppId,
+  asCleanupId,
+  asCleanupIdList,
   asCompareFilter,
   asCompareMode,
   asDeleteMode,
@@ -45,6 +49,7 @@ import {
 
 const scanner = new Scanner()
 const apps = new AppCatalog()
+const cleanup = new CleanupCatalog()
 const operations = new OperationGate()
 const comparer = new ScanComparer(scanner)
 /** The snapshot saved for the scan that is loaded now, left out when listing earlier ones. */
@@ -219,6 +224,7 @@ async function createWindow(): Promise<void> {
     mainWindow = null
     scanner.cancel()
     apps.cancel()
+    cleanup.cancel()
     comparer.invalidate(true)
   })
 
@@ -280,6 +286,7 @@ scanner.onProgress = (p) => send('scan:progress', p)
 scanner.onComplete = (r) => send('scan:complete', r)
 scanner.onDupProgress = (p) => send('dup:progress', p)
 apps.onProgress = (p) => send('apps:progress', p)
+cleanup.onProgress = (p) => send('cleanup:progress', p)
 
 function registerIpc(): void {
   handle('app:meta', () => ({ platform: process.platform, home: app.getPath('home') }))
@@ -483,6 +490,51 @@ function registerIpc(): void {
     const icon = apps.iconOf(asAppId(id))
     return icon ? iconDataUrl(icon) : null
   })
+
+  // Cleanup suggestions only reveal folders or move caches to Trash after native confirmation, by ID.
+  handle('cleanup:list', (_e, refresh) => cleanup.list(refresh === true))
+  handle('cleanup:cancel', () => {
+    cleanup.cancel()
+  })
+  handle('cleanup:reveal', async (_e, id) => {
+    const cleanupId = asCleanupId(id)
+    const location = cleanup.locationOf(cleanupId)
+    if (!location) throw new Error('That cleanup suggestion is no longer in the list. Refresh and try again.')
+    if (cleanup.isRecycleBin(cleanupId)) return openRecycleBin()
+    try {
+      await fs.lstat(nativePath(location))
+    } catch {
+      throw new Error('That folder is no longer there. Refresh the list.')
+    }
+    shell.showItemInFolder(location)
+  })
+  handle('cleanup:trash', (event, rawIds) =>
+    operations.run('cleanup', async () => {
+      const ids = [...new Set(asCleanupIdList(rawIds))]
+      const owner = fromEvent(event)
+      if (!owner) return { mode: 'trash' as const, deleted: [], failed: [] }
+      const result = await cleanup.trash(ids, (paths) => confirmFileAction(owner, paths, 'trash'))
+      if (result.deleted.length > 0) {
+        const { changed, rootRemoved } = scanner.forgetDeleted(result.deleted)
+        if (rootRemoved) {
+          // The scanned folder itself is gone, so no scan is loaded any more.
+          lastComplete = null
+          currentSnapshotId = null
+          comparer.invalidate(true)
+        } else if (changed) {
+          comparer.invalidate()
+          if (lastComplete) {
+            lastComplete = scanner.finish({
+              total: lastComplete.totalSpace,
+              free: lastComplete.freeSpace,
+              volumeRoot: lastComplete.isVolumeRoot
+            })
+          }
+        }
+      }
+      return result
+    })
+  )
 
   handle('window:minimize', (event) => {
     fromEvent(event)?.minimize()
