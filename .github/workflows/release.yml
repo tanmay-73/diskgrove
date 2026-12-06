@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   draft:
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
@@ -52,9 +52,9 @@ jobs:
       matrix:
         include:
           - os: linux
-            runner: [self-hosted, linux]
+            runner: ubuntu-latest
           - os: windows
-            runner: [self-hosted, windows]
+            runner: windows-latest
           - os: macos
             runner: macos-latest
     name: build (${{ matrix.os }})
@@ -89,15 +89,11 @@ jobs:
     needs: build
     # Attach the platforms that did build, as the per-platform uploads did before.
     if: ${{ !cancelled() && needs.build.result != 'skipped' }}
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
     steps:
-      # Self-hosted workspaces persist between runs, and this job has no checkout to
-      # clean them, so clear out installers left by an earlier release.
-      - name: Clear old installers
-        run: rm -rf installers
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: installers-*
