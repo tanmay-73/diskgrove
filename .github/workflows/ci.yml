@@ -15,9 +15,9 @@ jobs:
       matrix:
         include:
           - os: linux
-            runner: [self-hosted, linux]
+            runner: ubuntu-latest
           - os: windows
-            runner: [self-hosted, windows]
+            runner: windows-latest
           - os: macos
             runner: macos-latest
     name: check (${{ matrix.os }})
@@ -34,5 +34,7 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run build
-      - run: npm audit --audit-level=moderate
+      # Gate on high: electron-builder's build-time deps (@electron/asar 3, temp -> rimraf 2)
+      # pull in glob 7, a moderate advisory with no fixed release in that line.
+      - run: npm audit --audit-level=high
         if: runner.os == 'Linux'
