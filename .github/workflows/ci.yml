@@ -15,9 +15,9 @@ jobs:
       matrix:
         include:
           - os: linux
-            runner: [self-hosted, linux]
+            runner: ubuntu-latest
           - os: windows
-            runner: [self-hosted, windows]
+            runner: windows-latest
           - os: macos
             runner: macos-latest
     name: check (${{ matrix.os }})
